@@ -1,8 +1,11 @@
 using Microsoft.Data.SqlClient;
 using System.Collections.Generic;
 using Microsoft.AspNetCore.Http;
+using AdventureWorksRestDemo.Model;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
 var app = builder.Build();
 
 app.MapGet("/", () => "Hello World!");
@@ -185,6 +188,392 @@ app.MapDelete("/api/categories/{id:int}", async (int id, IConfiguration config) 
         return Results.Problem(title: "Server error", detail: ex.Message, statusCode: 500);
     }
 });
+
+//------------------------------New Endpoints for table Production.ProductDescription and endpoint get for Production.Product---------------------------------
+
+app.UseSwagger();
+app.UseSwaggerUI();
+
+RouteGroupBuilder productDescriptions = app.MapGroup("/productdescriptions");
+productDescriptions.MapGet("/", GetAllProductDescriptions);
+productDescriptions.MapGet("/{id}", GetProductDescription);
+productDescriptions.MapPost("/", CreateProductDescription);
+productDescriptions.MapPut("/{id}", UpdateProductDescription);
+productDescriptions.MapPatch("/{id}", PatchProductDescription);
+productDescriptions.MapDelete("/{id}", DeleteProductDescription);
+
+RouteGroupBuilder products = app.MapGroup("/products");
+products.MapGet("/", GetAllProducts);
+products.MapGet("/paged", GetProductsPaged);
+
+static async Task<IResult> GetAllProductDescriptions(IConfiguration config)
+{
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    var items = new List<ProductDescriptionDto>();
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT ProductDescriptionID, Description, rowguid, ModifiedDate
+                            FROM Production.ProductDescription
+                            ORDER BY ProductDescriptionID";
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new ProductDescriptionDto(
+                ProductDescriptionID: reader.GetInt32(0),
+                Description: reader.GetString(1),
+                RowGuid: reader.GetGuid(2),
+                ModifiedDate: reader.GetDateTime(3)
+            ));
+        }
+
+        return TypedResults.Ok(items);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> GetProductDescription(int id, IConfiguration config)
+{
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT ProductDescriptionID, Description, rowguid, ModifiedDate
+                            FROM Production.ProductDescription
+                            WHERE ProductDescriptionID = @Id";
+        cmd.Parameters.Add(new SqlParameter("@Id", System.Data.SqlDbType.Int) { Value = id });
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return TypedResults.NotFound();
+        }
+
+        var item = new ProductDescriptionDto(
+            ProductDescriptionID: reader.GetInt32(0),
+            Description: reader.GetString(1),
+            RowGuid: reader.GetGuid(2),
+            ModifiedDate: reader.GetDateTime(3)
+        );
+
+        return TypedResults.Ok(item);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> CreateProductDescription(CreateProductDescriptionRequest request, IConfiguration config)
+{
+    if (request is null || string.IsNullOrWhiteSpace(request.Description))
+    {
+        return TypedResults.BadRequest(new { message = "Description is required." });
+    }
+
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"INSERT INTO Production.ProductDescription (Description)
+                            OUTPUT INSERTED.ProductDescriptionID, INSERTED.Description, INSERTED.rowguid, INSERTED.ModifiedDate
+                            VALUES (@Description)";
+        cmd.Parameters.Add(new SqlParameter("@Description", System.Data.SqlDbType.NVarChar, 400) { Value = request.Description.Trim() });
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return TypedResults.Problem("Insert failed.");
+        }
+
+        var created = new ProductDescriptionDto(
+            ProductDescriptionID: reader.GetInt32(0),
+            Description: reader.GetString(1),
+            RowGuid: reader.GetGuid(2),
+            ModifiedDate: reader.GetDateTime(3)
+        );
+
+        return TypedResults.Created($"/productdescriptions/{created.ProductDescriptionID}", created);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> UpdateProductDescription(int id, UpdateProductDescriptionRequest request, IConfiguration config)
+{
+    if (request is null || string.IsNullOrWhiteSpace(request.Description))
+    {
+        return TypedResults.BadRequest(new { message = "Description is required." });
+    }
+
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"UPDATE Production.ProductDescription
+                            SET Description = @Description, ModifiedDate = GETDATE()
+                            OUTPUT INSERTED.ProductDescriptionID, INSERTED.Description, INSERTED.rowguid, INSERTED.ModifiedDate
+                            WHERE ProductDescriptionID = @Id";
+        cmd.Parameters.Add(new SqlParameter("@Description", System.Data.SqlDbType.NVarChar, 400) { Value = request.Description.Trim() });
+        cmd.Parameters.Add(new SqlParameter("@Id", System.Data.SqlDbType.Int) { Value = id });
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return TypedResults.NotFound();
+        }
+
+        var updated = new ProductDescriptionDto(
+            ProductDescriptionID: reader.GetInt32(0),
+            Description: reader.GetString(1),
+            RowGuid: reader.GetGuid(2),
+            ModifiedDate: reader.GetDateTime(3)
+        );
+
+        return TypedResults.Ok(updated);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> PatchProductDescription(int id, PatchProductDescriptionRequest request, IConfiguration config)
+{
+    if (request is null || request.Description is null)
+    {
+        return TypedResults.BadRequest(new { message = "At least one field must be provided for patching." });
+    }
+
+    var description = request.Description?.Trim();
+    if (string.IsNullOrWhiteSpace(description))
+    {
+        return TypedResults.BadRequest(new { message = "Description cannot be empty." });
+    }
+
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"UPDATE Production.ProductDescription
+                            SET Description = @Description, ModifiedDate = GETDATE()
+                            OUTPUT INSERTED.ProductDescriptionID, INSERTED.Description, INSERTED.rowguid, INSERTED.ModifiedDate
+                            WHERE ProductDescriptionID = @Id";
+        cmd.Parameters.Add(new SqlParameter("@Description", System.Data.SqlDbType.NVarChar, 400) { Value = description });
+        cmd.Parameters.Add(new SqlParameter("@Id", System.Data.SqlDbType.Int) { Value = id });
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return TypedResults.NotFound();
+        }
+
+        var updated = new ProductDescriptionDto(
+            ProductDescriptionID: reader.GetInt32(0),
+            Description: reader.GetString(1),
+            RowGuid: reader.GetGuid(2),
+            ModifiedDate: reader.GetDateTime(3)
+        );
+
+        return TypedResults.Ok(updated);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> DeleteProductDescription(int id, IConfiguration config)
+{
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"DELETE FROM Production.ProductDescription WHERE ProductDescriptionID = @Id";
+        cmd.Parameters.Add(new SqlParameter("@Id", System.Data.SqlDbType.Int) { Value = id });
+
+        var affected = await cmd.ExecuteNonQueryAsync();
+        if (affected == 0)
+        {
+            return TypedResults.NotFound();
+        }
+
+        return TypedResults.NoContent();
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> GetAllProducts(IConfiguration config)
+{
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    var items = new List<ProductDto>();
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT ProductID, Name, ProductNumber, ListPrice
+                            FROM Production.Product
+                            ORDER BY ProductID";
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new ProductDto(
+                ProductID: reader.GetInt32(0),
+                Name: reader.GetString(1),
+                ProductNumber: reader.GetString(2),
+                ListPrice: reader.GetDecimal(3)
+            ));
+        }
+
+        return TypedResults.Ok(items);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
+static async Task<IResult> GetProductsPaged(IConfiguration config, int pagina = 1, int cantidad = 20)
+{
+    if (pagina < 1)
+    {
+        return TypedResults.BadRequest(new { message = "El parametro 'pagina' debe ser mayor o igual a 1." });
+    }
+
+    if (cantidad <= 0)
+    {
+        return TypedResults.BadRequest(new { message = "El parametro 'cantidad' debe ser mayor a 0." });
+    }
+
+    var connStr = config.GetConnectionString("AdventureWorks");
+    if (string.IsNullOrWhiteSpace(connStr))
+    {
+        return TypedResults.Problem("Connection string 'AdventureWorks' was not found.");
+    }
+
+    var offset = (pagina - 1) * cantidad;
+    var items = new List<ProductDto>();
+    int totalRegistros = 0;
+
+    try
+    {
+        await using var conn = new SqlConnection(connStr);
+        await conn.OpenAsync();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT COUNT(*) FROM Production.Product;
+
+                            SELECT ProductID, Name, ProductNumber, ListPrice
+                            FROM Production.Product
+                            ORDER BY ProductID
+                            OFFSET @Offset ROWS FETCH NEXT @Cantidad ROWS ONLY;";
+        cmd.Parameters.Add(new SqlParameter("@Offset", System.Data.SqlDbType.Int) { Value = offset });
+        cmd.Parameters.Add(new SqlParameter("@Cantidad", System.Data.SqlDbType.Int) { Value = cantidad });
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (await reader.ReadAsync())
+        {
+            totalRegistros = reader.GetInt32(0);
+        }
+
+        await reader.NextResultAsync();
+
+        while (await reader.ReadAsync())
+        {
+            items.Add(new ProductDto(
+                ProductID: reader.GetInt32(0),
+                Name: reader.GetString(1),
+                ProductNumber: reader.GetString(2),
+                ListPrice: reader.GetDecimal(3)
+            ));
+        }
+
+        int totalPaginas = (int)Math.Ceiling(totalRegistros / (double)cantidad);
+
+        var response = new ProductPaginationResponseDto(
+            Pagina: pagina,
+            CantidadSolicitada: cantidad,
+            TotalRegistros: totalRegistros,
+            TotalPaginas: totalPaginas,
+            CantidadDevuelta: items.Count,
+            Data: items
+        );
+
+        return TypedResults.Ok(response);
+    }
+    catch (SqlException ex)
+    {
+        return TypedResults.Problem($"Database error: {ex.Message}");
+    }
+}
+
 
 app.Run();
 
